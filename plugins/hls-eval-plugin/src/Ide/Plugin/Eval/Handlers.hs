@@ -74,6 +74,7 @@ import           Development.IDE.Core.RuleTypes               (GetLinkable (GetL
                                                                GetModuleGraphTransDepsFingerprints (GetModuleGraphTransDepsFingerprints),
                                                                GhcSessionDeps (GhcSessionDeps),
                                                                ModSummaryResult (msrModSummary),
+                                                               NeedsCompilation (NeedsCompilation),
                                                                LinkableResult (linkableHomeMod),
                                                                TypeCheck (..),
                                                                tmrTypechecked, GetModuleGraphTransDepsFingerprints(..), GetModuleGraph(..))
@@ -262,7 +263,11 @@ initialiseSessionForEval needs_quickcheck st nfp = do
     deps_hsc <- hscEnv <$> use_ GhcSessionDeps nfp
 
     linkables_needed <- transitiveDeps <$> useWithSeparateFingerprintRule_ GetModuleGraphTransDepsFingerprints GetModuleGraph nfp <*> pure nfp
-    linkables <- uses_ GetLinkable (nfp : maybe [] transitiveModuleDeps linkables_needed)
+    -- Filter out modules that do not need compilation (such as hs-boot files),
+    -- because GetLinkable errors on files without a linkable.
+    let all_deps = nfp : maybe [] transitiveModuleDeps linkables_needed
+    dep_comps <- uses_ NeedsCompilation all_deps
+    linkables <- uses_ GetLinkable [ d | (d, Just _) <- zip all_deps dep_comps ]
     -- We unset the global rdr env in mi_globals when we generate interfaces
     -- See Note [Clearing mi_globals after generating an iface]
     -- However, the eval plugin (setContext specifically) requires the rdr_env

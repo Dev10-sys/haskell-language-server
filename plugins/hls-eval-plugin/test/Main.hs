@@ -121,6 +121,7 @@ tests =
   , goldenWithEval "Compare results (for Haddock tests only)" "TCompare" "hs"
   , goldenWithEvalAndFs "Local Modules imports are accessible in a test" (FS.directProjectMulti ["TLocalImport.hs", "Util.hs"]) "TLocalImport" "hs"
   , goldenWithEvalAndFs "Transitive local dependency"  (FS.directProjectMulti ["TTransitive.hs", "TLocalImport.hs", "Util.hs"]) "TTransitive" "hs"
+  , goldenWithEvalAndFs "Transitive hs-boot dependency" (FS.directProjectMulti ["TBoot.hs", "TBootA.hs", "TBootB.hs"] <> [FS.copy "TBootA.hs-boot"]) "TBoot" "hs"
   -- , goldenWithEval "Local Modules can be imported in a test" "TLocalImportInTest" "hs"
   , goldenWithEval "Setting language option TupleSections" "TLanguageOptionsTupleSections" "hs"
   , goldenWithEval' ":set accepts ghci flags" "TFlags" "hs" (if ghcVersion >= GHC98 then "ghc98.expected" else "expected")

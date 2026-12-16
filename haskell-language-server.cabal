@@ -31,6 +31,7 @@ extra-source-files:
   plugins/**/*.yaml
   plugins/**/*.txt
   plugins/**/*.hs
+  plugins/**/*.hs-boot
 
   ghcide-test/data/**/*.cabal
   ghcide-test/data/**/*.hs
