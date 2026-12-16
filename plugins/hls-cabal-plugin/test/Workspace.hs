@@ -7,7 +7,9 @@ module Workspace (
 
 import           Control.Lens                                  ((^.))
 import           Data.String                                   (IsString (fromString))
+import qualified Data.Text                                     as T
 import qualified Data.Text.Encoding                            as T
+import qualified Data.Text.IO                                  as TIO
 import           Distribution.PackageDescription               (Benchmark (benchmarkBuildInfo),
                                                                 BuildInfo (otherModules),
                                                                 ComponentName (..),
@@ -28,7 +30,9 @@ import           Distribution.Types.Component                  (Component (..))
 import           Ide.Plugin.Cabal.Parse                        (parseCabalFileContents)
 import qualified Language.LSP.Protocol.Lens                    as L
 import qualified System.FilePath                               as FP
+import           System.IO.Extra                               (withTempDir)
 import           Test.Hls
+import qualified Test.Hls.FileSystem                           as FS
 import           Utils
 
 cabalWorkspaceTests :: TestTree
@@ -63,6 +67,28 @@ cabalRenameTests =
         let newName = "NewHaskell.hs"
         pd <- generateWorkspaceFileRenameTestSession "rename.cabal" "Test.hs" newName
         checkModuleRenamedIn pd (FP.dropExtension newName) $ CTestName "test"
+    , testCase "Does not modify cabal file outside workspace on rename" $
+        withTempDir $ \otherDir -> do
+          liftIO $ do
+            TIO.writeFile (otherDir FP.</> "other.cabal") $
+              T.unlines
+                [ "cabal-version: 3.4"
+                , "name: other"
+                , "version: 0.1.0.0"
+                , "build-type: Simple"
+                , "library"
+                , "  hs-source-dirs: ."
+                , "  other-modules: OldMod"
+                , "  build-depends: base"
+                , "  default-language: Haskell2010"
+                ]
+            TIO.writeFile (otherDir FP.</> "OldMod.hs") "module OldMod where\n"
+          runHaskellAndCabalSession (FS.mkVirtualFileTree testDataDir [FS.copyDir "rename"]) $ do
+            _ <- openDoc "rename.cabal" "cabal"
+            let oldUri = getUri $ filePathToUri (otherDir FP.</> "OldMod.hs")
+                newUri = getUri $ filePathToUri (otherDir FP.</> "NewMod.hs")
+            resp <- request SMethod_WorkspaceWillRenameFiles (RenameFilesParams [FileRename oldUri newUri])
+            liftIO $ (resp ^. L.result) @?= Right (InL mempty)
     ]
  where
   generateWorkspaceFileRenameTestSession :: FilePath -> FilePath -> FilePath -> Session PackageDescription
@@ -127,6 +153,26 @@ cabalCreateTests =
           let newName = "Test.hs"
           pd <- generateWorkspaceFileCreateTestSession "test" cabalFile newName
           checkModuleCreateIn pd (FP.dropExtension newName) (CTestName "test") 1
+      , testCase "Does not modify cabal file outside workspace on create" $
+          withTempDir $ \otherDir -> do
+            liftIO $ do
+              TIO.writeFile (otherDir FP.</> "other.cabal") $
+                T.unlines
+                  [ "cabal-version: 3.4"
+                  , "name: other"
+                  , "version: 0.1.0.0"
+                  , "build-type: Simple"
+                  , "library"
+                  , "  hs-source-dirs: ."
+                  , "  other-modules: MainLib"
+                  , "  build-depends: base"
+                  , "  default-language: Haskell2010"
+                  ]
+            runHaskellAndCabalSession (FS.mkVirtualFileTree testDataDir [FS.copyDir "create"]) $ do
+              _ <- openDoc "lib/create.cabal" "cabal"
+              let newUri = getUri $ filePathToUri (otherDir FP.</> "NewMod.hs")
+              resp <- request SMethod_WorkspaceWillCreateFiles (CreateFilesParams [FileCreate newUri])
+              liftIO $ (resp ^. L.result) @?= Right (InL mempty)
       ]
  where
   generateWorkspaceFileCreateTestSession :: FilePath -> FilePath -> FilePath -> Session PackageDescription

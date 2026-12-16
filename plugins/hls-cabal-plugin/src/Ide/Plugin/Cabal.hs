@@ -82,6 +82,7 @@ data Log
   | LogShake Shake.Log
   | LogSessionRestart
   | LogNoCabalFile FilePath
+  | LogOutsideWorkspace FilePath
   | LogCabalRenameFailed T.Text PluginError
   | LogCabalCreateFailed T.Text PluginError
 
@@ -113,6 +114,7 @@ instance Pretty Log where
     LogSessionRestart -> "Restarting shake session globally"
     LogShake logs -> pretty logs
     LogNoCabalFile file -> "Cannot find responsible cabal file for" <+> pretty file
+    LogOutsideWorkspace file -> "Ignoring file outside workspace:" <+> pretty file
     LogCabalRenameFailed file err -> "Handling rename of file" <+> pretty file <+> "failed with error:" <+> pretty err
     LogCabalCreateFailed file err -> "Handling creation of file" <+> pretty file <+> "failed with error:" <+> pretty err
 
@@ -332,19 +334,20 @@ renameModuleHelper recorder ideState (FileRename oldUri newUri) = do
     renameResult <- runExceptT $ do
       oldHaskellFilePath <- uriToFilePathE $ Uri oldUri
       newHaskellFilePath <- uriToFilePathE $ Uri newUri
-      mbCabalFile <- liftIO $ CabalAdd.findResponsibleCabalFile oldHaskellFilePath
-      case mbCabalFile of
-          Nothing -> do
-            logWith recorder Debug $ LogNoCabalFile oldHaskellFilePath
-            pure mempty
-          Just cabalFilePath ->
-            Rename.renameHandler
-              (cmapWithPrio LogDidRename recorder)
-              ideState
-              caps
-              oldHaskellFilePath
-              newHaskellFilePath
-              cabalFilePath
+      whenInWorkspace recorder ideState oldHaskellFilePath $ do
+        mbCabalFile <- liftIO $ CabalAdd.findResponsibleCabalFile oldHaskellFilePath
+        case mbCabalFile of
+            Nothing -> do
+              logWith recorder Debug $ LogNoCabalFile oldHaskellFilePath
+              pure mempty
+            Just cabalFilePath ->
+              Rename.renameHandler
+                (cmapWithPrio LogDidRename recorder)
+                ideState
+                caps
+                oldHaskellFilePath
+                newHaskellFilePath
+                cabalFilePath
     case renameResult of
       Left err -> do
         logWith recorder Debug $ LogCabalRenameFailed oldUri err
@@ -362,24 +365,40 @@ createModulesHelper recorder ideState (FileCreate newUri) = do
     caps <- lift pluginGetClientCapabilities
     renameResult <- runExceptT $ do
       newHaskellFilePath <- uriToFilePathE $ Uri newUri
-      mbCabalFile <- liftIO $ CabalAdd.findResponsibleCabalFile newHaskellFilePath
-      case mbCabalFile of
-          Nothing -> do
-            logWith recorder Debug $ LogNoCabalFile newHaskellFilePath
-            pure mempty
-          Just cabalFilePath ->
-            Create.createHandler
-              (cmapWithPrio LogDidCreate recorder)
-              ideState
-              caps
-              newHaskellFilePath
-              cabalFilePath
+      whenInWorkspace recorder ideState newHaskellFilePath $ do
+        mbCabalFile <- liftIO $ CabalAdd.findResponsibleCabalFile newHaskellFilePath
+        case mbCabalFile of
+            Nothing -> do
+              logWith recorder Debug $ LogNoCabalFile newHaskellFilePath
+              pure mempty
+            Just cabalFilePath ->
+              Create.createHandler
+                (cmapWithPrio LogDidCreate recorder)
+                ideState
+                caps
+                newHaskellFilePath
+                cabalFilePath
     case renameResult of
       Left err -> do
         logWith recorder Debug $ LogCabalCreateFailed newUri err
         pure mempty
       Right edit -> do
         pure edit
+
+whenInWorkspace ::
+  MonadIO m =>
+  Recorder (WithPriority Log) ->
+  IdeState ->
+  FilePath ->
+  m WorkspaceEdit ->
+  m WorkspaceEdit
+whenInWorkspace recorder ideState fp action = do
+  inWorkspace <- liftIO $ runAction "cabal.isWorkspaceFile" ideState $ isWorkspaceFile (toNormalizedFilePath fp)
+  if inWorkspace
+    then action
+    else do
+      logWith recorder Debug $ LogOutsideWorkspace fp
+      pure mempty
 
 {- | Handler for hover messages.
 

@@ -18,7 +18,7 @@ import           Control.Monad.IO.Class
 import           Data.Aeson.Types               (Value)
 import           Data.Hashable                  (Hashed, hashed, unhashed)
 import           Data.HashSet                   (HashSet, singleton)
-import           Data.Text                      (isPrefixOf)
+import           Data.Text                      (isPrefixOf, isSuffixOf)
 import           Development.IDE.Core.Shake
 import           Development.IDE.Graph
 import           Development.IDE.Types.Location
@@ -83,9 +83,13 @@ isWorkspaceFile file =
     else do
       IdeConfiguration {..} <- getIdeConfiguration
       let toText = getUri . fromNormalizedUri
+          fileUri = toText (filePathToUri' file)
+          ensureTrailingSlash t = if "/" `isSuffixOf` t then t else t <> "/"
       return $
         any
-          (\root -> toText root `isPrefixOf` toText (filePathToUri' file))
+          (\root ->
+            let rootUri = toText root
+             in rootUri == fileUri || ensureTrailingSlash rootUri `isPrefixOf` fileUri)
           workspaceFolders
 
 getClientSettings :: Action (Maybe Value)
